@@ -10,10 +10,16 @@
 [![Rust](https://img.shields.io/badge/Rust-2024_Edition-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Svelte 5](https://img.shields.io/badge/Svelte-5-FF3E00?style=flat-square&logo=svelte&logoColor=white)](https://svelte.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Platform](https://img.shields.io/badge/Platform-Windows_10%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](#prerequisites)
+[![Platform](https://img.shields.io/badge/Platform-Windows_10%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](#download--install)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](#license)
 
-[Features](#features) · [Architecture](#architecture) · [Getting Started](#getting-started) · [Keyboard Shortcuts](#keyboard-shortcuts) · [Security](#security--reliability) · [License](#license)
+<p>
+  <a href="https://github.com/AngelosKalogeridis/glassplayer/releases/latest">
+    <img src="https://img.shields.io/badge/Download_Latest_Release-Windows_x64-6366F1?style=for-the-badge&logo=github&logoColor=white" alt="Download Latest Release" />
+  </a>
+</p>
+
+[Download](#download--install) · [Features](#features) · [Architecture](#architecture) · [Getting Started](#getting-started) · [Keyboard Shortcuts](#keyboard-shortcuts) · [Security](#security--reliability) · [License](#license)
 
 </div>
 
@@ -117,7 +123,16 @@ glassplayer/
 
 ## Getting Started
 
-### Prerequisites
+### Download & Install
+
+Grab the prebuilt Windows 10/11 (64-bit) installer from the [**Latest Release**](https://github.com/AngelosKalogeridis/glassplayer/releases/latest):
+
+- **`glassplayer_0.1.0_x64-setup.exe`** — Standard installer (~3.1 MB, recommended)
+- **`glassplayer_0.1.0_x64_en-US.msi`** — Windows MSI installer (~4.3 MB)
+
+> **SmartScreen note:** Because releases are currently unsigned, Windows SmartScreen may show a prompt on first launch — click **More info → Run anyway** to install.
+
+### Build from Source — Prerequisites
 
 - **OS:** Windows 10 / 11 (recommended for Acrylic/Mica vibrancy and native SMTC)
 - **Node.js:** v20 or newer (`npm`)
