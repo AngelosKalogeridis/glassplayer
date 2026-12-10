@@ -17,20 +17,23 @@
 
 </div>
 
-<!--
-  Tip: Once you take a screenshot of the app, save it to docs/preview.png
-  and uncomment the line below to showcase GlassPlayer right at the top:
-
-  <p align="center">
-    <img src="docs/preview.png" alt="GlassPlayer Preview" width="900" />
-  </p>
--->
+<p align="center">
+  <img src="docs/now-playing.png" alt="GlassPlayer Now Playing with Queue and Synced Lyrics" width="900" />
+  <br />
+  <sub><em>Now Playing — dynamic artwork ambient glass, drag-to-reorder Queue, and real-time Synced Lyrics</em></sub>
+</p>
 
 ---
 
 ## Overview
 
 **GlassPlayer** combines native Windows translucency with a low-overhead Rust audio engine and a responsive Svelte 5 interface. Designed for large local music collections, it pairs gapless playback and pure-Rust Opus decoding with synced lyrics, inline metadata & cover-art editing, playlists, watched folders, and direct Windows SMTC integration.
+
+<p align="center">
+  <img src="docs/preview.png" alt="GlassPlayer Library View" width="900" />
+  <br />
+  <sub><em>Library — frosted-glass track browser with Favorites, Albums, Artists, Playlists, CJK support, and custom GlassScrollbar</em></sub>
+</p>
 
 ---
 
@@ -231,4 +234,4 @@ GlassPlayer keeps all user data out of the project directory in your OS standard
 
 ## License
 
-Distributed under the **MIT License**. See [package.json](package.json) for license metadata.
+Distributed under the **MIT License**. See [LICENSE](LICENSE) for full details.
