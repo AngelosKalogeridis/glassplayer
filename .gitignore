@@ -1,0 +1,61 @@
+# Dependencies
+node_modules/
+.npm/
+.pnpm-store/
+.yarn/
+
+# SvelteKit / Vite build outputs
+/build/
+/dist/
+/.svelte-kit/
+/package/
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+*.tsbuildinfo
+
+# Rust / Cargo / Tauri build & generated outputs
+/src-tauri/target/
+/src-tauri/gen/schemas/
+**/*.rs.bk
+
+# Secrets, environment files & signing keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+tauri.conf.local.json
+
+# Runtime data, temp files & logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.tmp
+*.bak
+*.swp
+*.swo
+.tmp_*
+library.json
+collections.json
+session.json
+folders.json
+loudness.json
+
+# OS files
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+desktop.ini
+
+# Editor / IDE files (keep shared VS Code recommendations)
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
