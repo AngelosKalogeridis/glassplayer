@@ -781,6 +781,13 @@
     let disposed = false;
     const unlisteners: (() => void)[] = [];
 
+    const trackListen = (p: Promise<() => void>) => {
+      p.then((u) => {
+        if (disposed) u();
+        else unlisteners.push(u);
+      }).catch(() => {});
+    };
+
     docHidden = document.visibilityState === "hidden";
     const onVisibility = () => {
       docHidden = document.visibilityState === "hidden";
@@ -791,12 +798,12 @@
       document.removeEventListener("visibilitychange", onVisibility),
     );
 
-    const trackListen = (p: Promise<() => void>) => {
-      p.then((u) => {
-        if (disposed) u();
-        else unlisteners.push(u);
-      }).catch(() => {});
-    };
+    trackListen(
+      listen<boolean>("window-visibility", (ev) => {
+        docHidden = !ev.payload;
+        if (!docHidden && playing) pollState();
+      }),
+    );
 
     (async () => {
       try {

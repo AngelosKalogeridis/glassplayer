@@ -291,6 +291,7 @@ struct Audio {
 struct TrayState {
     close_to_tray: AtomicBool,
     quitting: AtomicBool,
+    window_visible: AtomicBool,
 }
 
 struct StartupFiles(Mutex<Vec<String>>);
@@ -2137,11 +2138,19 @@ fn cleanup_stale_dir_entries(dir: &Path, prefix: &str, dirs_only: bool) {
     }
 }
 
+fn set_window_visibility(app: &tauri::AppHandle, visible: bool) {
+    let tray = app.state::<TrayState>();
+    if tray.window_visible.swap(visible, Ordering::Relaxed) != visible {
+        let _ = app.emit("window-visibility", visible);
+    }
+}
+
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+        set_window_visibility(app, true);
     }
 }
 
@@ -2177,19 +2186,35 @@ pub fn run() {
         .manage(TrayState {
             close_to_tray: AtomicBool::new(true),
             quitting: AtomicBool::new(false),
+            window_visible: AtomicBool::new(true),
         })
         .manage(StartupFiles(Mutex::new(initial_files)))
         .manage(DownloadState::default())
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 let tray = window.state::<TrayState>();
                 if !tray.quitting.load(Ordering::Relaxed)
                     && tray.close_to_tray.load(Ordering::Relaxed)
                 {
                     api.prevent_close();
+                    set_window_visibility(window.app_handle(), false);
                     let _ = window.hide();
                 }
             }
+            WindowEvent::Resized(size) => {
+                let visible = size.width > 0
+                    && size.height > 0
+                    && !window.is_minimized().unwrap_or(false)
+                    && window.is_visible().unwrap_or(true);
+                set_window_visibility(window.app_handle(), visible);
+            }
+            WindowEvent::Focused(focused) => {
+                let visible = *focused
+                    || (!window.is_minimized().unwrap_or(false)
+                        && window.is_visible().unwrap_or(true));
+                set_window_visibility(window.app_handle(), visible);
+            }
+            _ => {}
         })
         .setup(move |app| {
             engine::spawn(shared, rx);

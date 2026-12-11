@@ -14,6 +14,7 @@
   const MIN_THUMB = 32;
 
   let railEl: HTMLDivElement | undefined = $state();
+  let railH = $state(0);
   let scrollTop = $state(0);
   let scrollHeight = $state(0);
   let clientHeight = $state(0);
@@ -31,10 +32,14 @@
   const thumbPct = $derived(
     scrollHeight > 0 ? Math.min(1, clientHeight / scrollHeight) : 1,
   );
-  const trackH = $derived(railEl?.clientHeight ?? clientHeight);
-  const thumbH = $derived(Math.max(MIN_THUMB, Math.round(trackH * thumbPct)));
+  const trackH = $derived(railH > 0 ? railH : Math.max(0, clientHeight - 20));
+  const thumbH = $derived(
+    Math.min(trackH, Math.max(MIN_THUMB, Math.round(trackH * thumbPct))),
+  );
   const maxThumbTop = $derived(Math.max(0, trackH - thumbH));
-  const thumbTop = $derived(Math.round(ratio * maxThumbTop));
+  const thumbTop = $derived(
+    Math.min(maxThumbTop, Math.max(0, Math.round(ratio * maxThumbTop))),
+  );
   const scrubLabel = $derived(
     dragging && labelForRatio ? labelForRatio(ratio) : "",
   );
@@ -44,6 +49,7 @@
     scrollTop = target.scrollTop;
     scrollHeight = target.scrollHeight;
     clientHeight = target.clientHeight;
+    if (railEl) railH = railEl.clientHeight;
   }
 
   function bumpActive() {
@@ -58,26 +64,59 @@
     void itemCount;
     const el = target;
     if (!el) return;
-    sync();
+    let rafId = 0;
+    const scheduleSync = () => {
+      sync();
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          sync();
+        });
+      }
+    };
+    scheduleSync();
 
     const onScroll = () => {
       sync();
       bumpActive();
     };
     el.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", scheduleSync, { passive: true });
 
-    const ro = new ResizeObserver(() => sync());
+    const ro = new ResizeObserver(scheduleSync);
     ro.observe(el);
 
-    const mo = new MutationObserver(() => sync());
-    mo.observe(el, { childList: true, attributes: true, attributeFilter: ["style"] });
+    const mo = new MutationObserver(scheduleSync);
+    mo.observe(el, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
 
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       el.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", scheduleSync);
       ro.disconnect();
       mo.disconnect();
       clearTimeout(hideTimer);
     };
+  });
+
+  $effect(() => {
+    const r = railEl;
+    if (!r) {
+      railH = 0;
+      return;
+    }
+    const updateRail = () => {
+      railH = r.clientHeight;
+    };
+    updateRail();
+    const ro = new ResizeObserver(updateRail);
+    ro.observe(r);
+    return () => ro.disconnect();
   });
 
   function scrollToClientY(clientY: number) {

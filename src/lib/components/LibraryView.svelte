@@ -211,6 +211,7 @@
     const ro = new ResizeObserver((entries) => {
       const h = entries[0]?.contentRect.height;
       if (h && h > 0) viewHeight = h;
+      if (homeListEl) scrollTop = homeListEl.scrollTop;
     });
     ro.observe(homeListEl);
     return () => ro.disconnect();
@@ -1763,7 +1764,7 @@
     animation-delay: 0.3s;
   }
   :global(main.app-hidden) .eq.animated i {
-    animation-play-state: paused;
+    animation: none;
   }
   @media (prefers-reduced-motion: reduce) {
     .eq.animated i {

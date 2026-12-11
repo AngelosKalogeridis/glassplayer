@@ -327,6 +327,12 @@ button {
   }
 }
 
+main.app-hidden *,
+main.app-hidden *::before,
+main.app-hidden *::after {
+  animation: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .overlay,
   .help,

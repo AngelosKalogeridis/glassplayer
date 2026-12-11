@@ -127,8 +127,8 @@ glassplayer/
 
 Grab the prebuilt Windows 10/11 (64-bit) installer from the [**Latest Release**](https://github.com/AngelosKalogeridis/glassplayer/releases/latest):
 
-- **`glassplayer_0.2.0_x64_en-US.msi`** — Windows MSI installer (**recommended**)
-- **`glassplayer_0.2.0_x64-setup.exe`** — NSIS setup installer
+- **`glassplayer_0.2.1_x64_en-US.msi`** — Windows MSI installer (**recommended**)
+- **`glassplayer_0.2.1_x64-setup.exe`** — NSIS setup installer
 
 > **SmartScreen note:** Because releases are currently unsigned, Windows SmartScreen may show a prompt on first launch — click **More info → Run anyway** to install.
 
