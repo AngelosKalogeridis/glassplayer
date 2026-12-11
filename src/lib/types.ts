@@ -68,7 +68,28 @@ export type Editor = {
   error: string;
 };
 
-export const AUDIO_RE = /\.(mp3|flac|wav|ogg|m4a|aac|opus)$/i;
+export const AUDIO_EXTS = [
+  "mp3",
+  "mp2",
+  "flac",
+  "wav",
+  "ogg",
+  "oga",
+  "m4a",
+  "m4b",
+  "mp4",
+  "aac",
+  "opus",
+  "aif",
+  "aiff",
+  "webm",
+  "mka",
+  "caf",
+  "wma",
+] as const;
+
+export const AUDIO_RE =
+  /\.(mp3|mp2|flac|wav|ogg|oga|m4a|m4b|mp4|aac|opus|aif|aiff|webm|mka|caf|wma)$/i;
 
 export const SHORTCUT_GROUPS: {
   title: string;

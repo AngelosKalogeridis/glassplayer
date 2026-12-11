@@ -46,7 +46,7 @@
 ## Features
 
 ### Audio Engine & Playback
-- **Broad Format Support** — Plays `MP3`, `FLAC`, `WAV`, `OGG`, `M4A`, `AAC`, and `OPUS` (`Ogg`, `WebM/MKV`, and `MP4` containers).
+- **Broad Format Support** — Plays `MP3`, `MP2`, `FLAC` (including 24-bit & 5.1 surround), `M4A` / `MP4` / `M4B` (`AAC`, `ALAC`, `Opus`, `HE-AAC`), `AAC`, `WAV`, `AIFF`, `OGG`, `OPUS`, `WebM` / `MKA`, `CAF`, and `WMA` (via pure-Rust Symphonia + `opus1`, with native Windows Media Foundation fallback).
 - **Pure-Rust Opus Decoding** — Uses [`opus1`](https://crates.io/crates/opus1) (port of libopus) alongside Symphonia and `rodio` with zero external C toolchain required.
 - **Gapless Playback & Queue Controls** — Smooth track transitions, drag-and-drop queue reordering, shuffle, and repeat (`Off` / `All` / `One`).
 - **Session Restore** — Automatically remembers your queue, current track, playback position, shuffle/repeat modes, and window geometry across launches.
@@ -127,8 +127,8 @@ glassplayer/
 
 Grab the prebuilt Windows 10/11 (64-bit) installer from the [**Latest Release**](https://github.com/AngelosKalogeridis/glassplayer/releases/latest):
 
-- **`glassplayer_0.1.0_x64-setup.exe`** — Standard installer (~3.1 MB, recommended)
-- **`glassplayer_0.1.0_x64_en-US.msi`** — Windows MSI installer (~4.3 MB)
+- **`glassplayer_0.2.0_x64_en-US.msi`** — Windows MSI installer (**recommended**)
+- **`glassplayer_0.2.0_x64-setup.exe`** — NSIS setup installer
 
 > **SmartScreen note:** Because releases are currently unsigned, Windows SmartScreen may show a prompt on first launch — click **More info → Run anyway** to install.
 

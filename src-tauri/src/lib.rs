@@ -42,7 +42,10 @@ use smtc::{Smtc, TrackMeta};
 use storage::{Collections, Session, atomic_write, data_file, read_json, write_json};
 use thumbs::{MAX_COVER_BYTES, get_or_build_thumb, load_picture_from_file, safe_mime};
 
-const AUDIO_EXTS: [&str; 7] = ["mp3", "flac", "wav", "ogg", "m4a", "aac", "opus"];
+const AUDIO_EXTS: [&str; 17] = [
+    "mp3", "mp2", "flac", "wav", "ogg", "oga", "m4a", "m4b", "mp4", "aac", "opus", "aif", "aiff",
+    "webm", "mka", "caf", "wma",
+];
 const MAX_LRC_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_HTTP_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_SCAN_DEPTH: usize = 32;
@@ -480,16 +483,49 @@ where
 }
 
 fn meta_for(path: &str) -> Result<Meta, String> {
-    let tagged = read_tagged(path)?;
-    let props = tagged.properties();
-    let duration = props.duration().as_secs_f64();
-    let bitrate = props.audio_bitrate();
-    let sample_rate = props.sample_rate();
-
-    let stem = Path::new(path)
+    let valid = validate_audio_path(path)?;
+    let stem = valid
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
+
+    let Ok(tagged) = read_tagged(path) else {
+        // Format not parsed by lofty (e.g. WebM/MKA/WMA/CAF or non-standard atoms):
+        // probe duration/sample_rate via the audio engine so the file still imports & plays.
+        let (duration, sample_rate, bitrate) =
+            engine::probe_audio_props(path).unwrap_or((0.0, None, None));
+        return Ok(Meta {
+            path: path.to_string(),
+            title: stem,
+            artist: "Unknown artist".into(),
+            album: "Unknown album".into(),
+            duration,
+            year: None,
+            genre: None,
+            track: None,
+            bitrate,
+            sample_rate,
+        });
+    };
+
+    let props = tagged.properties();
+    let mut duration = props.duration().as_secs_f64();
+    let mut bitrate = props.audio_bitrate();
+    let mut sample_rate = props.sample_rate();
+
+    if (duration <= 0.0 || sample_rate.is_none())
+        && let Some((p_dur, p_rate, p_br)) = engine::probe_audio_props(path)
+    {
+        if duration <= 0.0 && p_dur > 0.0 {
+            duration = p_dur;
+        }
+        if sample_rate.is_none() {
+            sample_rate = p_rate;
+        }
+        if bitrate.is_none() {
+            bitrate = p_br;
+        }
+    }
 
     let year = extract_year_universal(&tagged);
 
@@ -1641,15 +1677,33 @@ fn collect_audio(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     }
 }
 
+fn norm_folder_key(p: &str) -> String {
+    p.trim().trim_end_matches(['\\', '/']).to_lowercase()
+}
+
+fn is_subpath_of(child_key: &str, parent_key: &str) -> bool {
+    if child_key == parent_key {
+        return true;
+    }
+    child_key
+        .strip_prefix(parent_key)
+        .is_some_and(|rest| rest.starts_with('\\') || rest.starts_with('/'))
+}
+
 #[tauri::command]
 async fn add_folder(app: tauri::AppHandle, path: String) -> Result<Vec<Meta>, String> {
     let dir = validate_dir_path(&path)?;
     let folders_file = data_file(&app, "folders.json")?;
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // Remember this folder for future Rescans
+        // Remember this folder for future Rescans without duplicating nested parent/child dirs
         let mut folders = read_json::<Vec<String>>(&folders_file);
-        if !folders.iter().any(|f| f.eq_ignore_ascii_case(&path)) {
+        let new_key = norm_folder_key(&path);
+        let covered_by_existing = folders
+            .iter()
+            .any(|f| is_subpath_of(&new_key, &norm_folder_key(f)));
+        if !covered_by_existing {
+            folders.retain(|f| !is_subpath_of(&norm_folder_key(f), &new_key));
             folders.push(path);
             let _ = write_json(&folders_file, &folders);
         }

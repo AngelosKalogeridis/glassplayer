@@ -162,8 +162,8 @@
 
 <div
   class="layout"
-  in:fly={{ y: 28, duration: 340, easing: cubicOut }}
-  out:fade={{ duration: 180 }}
+  in:fly={{ y: 16, duration: 220, easing: cubicOut }}
+  out:fade={{ duration: 130 }}
 >
   <!-- Left Sidepanel: Queue -->
   <aside
@@ -428,8 +428,7 @@
     min-height: 0;
     display: flex;
     gap: 14px;
-    overflow: clip;
-    overflow-clip-margin: 48px;
+    overflow: visible;
   }
   .side {
     display: flex;
@@ -660,7 +659,7 @@
     justify-content: center;
     text-align: center;
     padding: 12px;
-    overflow: hidden;
+    overflow: visible;
   }
   .hero-art-slot {
     width: min(100%, 40vh, 340px);
@@ -670,6 +669,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    will-change: transform, opacity;
   }
   .art {
     width: 100%;

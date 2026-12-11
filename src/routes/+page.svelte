@@ -8,6 +8,7 @@
   import { open, save } from "@tauri-apps/plugin-dialog";
   import "#lib/styles/app.css";
   import {
+    AUDIO_EXTS,
     AUDIO_RE,
     coverKey,
     parseLyricsText,
@@ -32,13 +33,13 @@
   import ContextMenu from "#lib/components/ContextMenu.svelte";
 
   const [send, receive] = crossfade({
-    duration: 440,
+    duration: 260,
     easing: cubicOut,
     fallback(node) {
       const style = getComputedStyle(node);
       const transform = style.transform === "none" ? "" : style.transform;
       return {
-        duration: 280,
+        duration: 180,
         easing: cubicOut,
         css: (t) =>
           `transform: ${transform} scale(${0.94 + 0.06 * t}); opacity: ${t}`,
@@ -637,12 +638,22 @@
     );
   }
 
-  function createPlaylist(name: string) {
+  function createPlaylist(name: string): boolean {
+    const clean = name.trim();
+    if (!clean) return false;
+    const existing = playlists.find(
+      (p) => p.name.trim().toLowerCase() === clean.toLowerCase(),
+    );
+    if (existing) {
+      notify(`A playlist named “${existing.name}” already exists`);
+      return false;
+    }
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    playlists = [...playlists, { id, name, paths: [] }];
+    playlists = [...playlists, { id, name: clean, paths: [] }];
     activeTab = `pl:${id}`;
     browseGroup = null;
-    notify(`Created playlist “${name}”`);
+    notify(`Created playlist “${clean}”`);
+    return true;
   }
 
   function deletePlaylist(id: string) {
@@ -777,7 +788,16 @@
         if (disposed) return;
 
         if (metas.length) library = metas.map(wrap);
-        watchedFolders = folders;
+        // Drop stale watched folders from previous cleared/removed libraries
+        const activeFolders = library.length
+          ? folders.filter((f) =>
+              library.some((t) => pathInFolder(t.path, f)),
+            )
+          : [];
+        watchedFolders = activeFolders;
+        if (activeFolders.length !== folders.length) {
+          invoke("save_folders", { folders: activeFolders }).catch(() => {});
+        }
         favorites = new Set(col.favorites);
         playlists = col.playlists;
         collectionsReady = true;
@@ -1054,6 +1074,52 @@
     );
   }
 
+  function playAfterCurrent(items: Item[]) {
+    if (!items.length) return;
+    const curPath = current?.path ?? null;
+    const seen = new Set<string>();
+    const toPlace: Item[] = [];
+    for (const t of items) {
+      if (t.path === curPath || seen.has(t.path)) continue;
+      seen.add(t.path);
+      toPlace.push(t);
+    }
+    if (!toPlace.length) {
+      notify("Already playing this song");
+      return;
+    }
+
+    dropUndo();
+    const movePaths = new Set(toPlace.map((t) => t.path));
+    const existingByPath = new Map(queue.map((t) => [t.path, t]));
+    const resolved = toPlace.map((t) => existingByPath.get(t.path) ?? t);
+
+    const remaining = queue.filter((t) => !movePaths.has(t.path));
+    const curIdx =
+      currentId !== null ? remaining.findIndex((t) => t.uid === currentId) : -1;
+    const insertAt = curIdx >= 0 ? curIdx + 1 : 0;
+
+    remaining.splice(insertAt, 0, ...resolved);
+    queue = remaining;
+
+    if (shuffle && originalQueue.length) {
+      const remOrig = originalQueue.filter((t) => !movePaths.has(t.path));
+      const origCurIdx =
+        currentId !== null
+          ? remOrig.findIndex((t) => t.uid === currentId)
+          : -1;
+      const origInsertAt = origCurIdx >= 0 ? origCurIdx + 1 : 0;
+      remOrig.splice(origInsertAt, 0, ...resolved);
+      originalQueue = remOrig;
+    }
+
+    notify(
+      resolved.length === 1
+        ? `Playing “${resolved[0].title}” next`
+        : `Playing ${resolved.length} songs next`,
+    );
+  }
+
   const targets = (t: Item) =>
     selection.has(t.uid) ? new Set(selection) : new Set([t.uid]);
 
@@ -1065,11 +1131,19 @@
   function selectedItems() {
     const ids =
       selection.size > 0
-        ? selection
+        ? [...selection]
         : cursor !== null
-          ? new Set([cursor])
-          : new Set<number>();
-    return library.filter((t) => ids.has(t.uid));
+          ? [cursor]
+          : [];
+    const byUid = new Map<number, Item>();
+    for (const t of library) byUid.set(t.uid, t);
+    for (const t of queue) if (!byUid.has(t.uid)) byUid.set(t.uid, t);
+    const out: Item[] = [];
+    for (const id of ids) {
+      const item = byUid.get(id);
+      if (item) out.push(item);
+    }
+    return out;
   }
 
   function openContext(e: MouseEvent, t: Item, scope: "library" | "queue") {
@@ -1414,9 +1488,21 @@
     if (key === "ArrowDown" || key === "ArrowUp") {
       e.preventDefault();
       const dir = key === "ArrowDown" ? 1 : -1;
-      if (e.altKey && view === "room") {
-        if (selection.size) moveItems(new Set(selection), dir);
-        return;
+      if (e.altKey) {
+        if (view === "room" && selection.size) {
+          moveItems(new Set(selection), dir);
+          return;
+        }
+        if (
+          view === "home" &&
+          activePlaylistId &&
+          !search.trim() &&
+          sortKey === "added" &&
+          selection.size
+        ) {
+          movePlaylistItems(new Set(selection), dir);
+          return;
+        }
       }
       const ni = Math.max(0, Math.min(list.length - 1, i + dir));
       const t = list[ni];
@@ -1505,6 +1591,120 @@
     queue = remaining;
   }
 
+  function movePlaylistItems(uids: Set<number>, dir: -1 | 1) {
+    if (!activePlaylistId || !uids.size) return;
+    const pl = playlists.find((p) => p.id === activePlaylistId);
+    if (!pl) return;
+    const byPath = new Map(library.map((t) => [t.path, t]));
+    const visiblePaths = pl.paths.filter((p) => byPath.has(p));
+    const missingPaths = pl.paths.filter((p) => !byPath.has(p));
+    const isSel = (p: string) => {
+      const item = byPath.get(p);
+      return item ? uids.has(item.uid) : false;
+    };
+    const arr = [...visiblePaths];
+    if (dir === -1) {
+      for (let i = 1; i < arr.length; i++) {
+        if (isSel(arr[i]) && !isSel(arr[i - 1])) {
+          [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]];
+        }
+      }
+    } else {
+      for (let i = arr.length - 2; i >= 0; i--) {
+        if (isSel(arr[i]) && !isSel(arr[i + 1])) {
+          [arr[i], arr[i + 1]] = [arr[i + 1], arr[i]];
+        }
+      }
+    }
+    playlists = playlists.map((p) =>
+      p.id === activePlaylistId
+        ? { ...p, paths: [...arr, ...missingPaths] }
+        : p,
+    );
+    revealRow(cursor);
+  }
+
+  function reorderPlaylist(uids: Set<number>, targetIndex: number) {
+    if (!activePlaylistId || !uids.size) return;
+    const pl = playlists.find((p) => p.id === activePlaylistId);
+    if (!pl) return;
+    const byPath = new Map(library.map((t) => [t.path, t]));
+    const visiblePaths = pl.paths.filter((p) => byPath.has(p));
+    const missingPaths = pl.paths.filter((p) => !byPath.has(p));
+    const movingPaths = visiblePaths.filter((p) => {
+      const item = byPath.get(p);
+      return item ? uids.has(item.uid) : false;
+    });
+    if (!movingPaths.length) return;
+    const movingSet = new Set(movingPaths);
+    let adjusted = targetIndex;
+    for (let i = 0; i < Math.min(targetIndex, visiblePaths.length); i++) {
+      if (movingSet.has(visiblePaths[i])) adjusted -= 1;
+    }
+    const remaining = visiblePaths.filter((p) => !movingSet.has(p));
+    const clamped = Math.max(0, Math.min(remaining.length, adjusted));
+    remaining.splice(clamped, 0, ...movingPaths);
+    playlists = playlists.map((p) =>
+      p.id === activePlaylistId
+        ? { ...p, paths: [...remaining, ...missingPaths] }
+        : p,
+    );
+  }
+
+  function normFolderPrefix(f: string): string {
+    return f.trim().toLowerCase().replace(/[\\/]+$/, "");
+  }
+
+  function pathInFolder(filePath: string, folder: string): boolean {
+    const pre = normFolderPrefix(folder);
+    if (!pre) return false;
+    const low = filePath.toLowerCase();
+    return low.startsWith(`${pre}\\`) || low.startsWith(`${pre}/`);
+  }
+
+  function persistFolders(next: string[]) {
+    watchedFolders = next;
+    invoke("save_folders", { folders: next }).catch(() => {});
+  }
+
+  function pruneUnusedWatchedFolders(items: Item[]) {
+    if (!watchedFolders.length) return;
+    const kept = items.length
+      ? watchedFolders.filter((f) => items.some((t) => pathInFolder(t.path, f)))
+      : [];
+    if (kept.length !== watchedFolders.length) {
+      persistFolders(kept);
+    }
+  }
+
+  function removeWatchedFolder(folder: string) {
+    const snap = [...watchedFolders];
+    const next = watchedFolders.filter((f) => f !== folder);
+    if (next.length === watchedFolders.length) return;
+    persistFolders(next);
+    const name = folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || folder;
+    notify(`Removed “${name}” from scan history`, () => {
+      persistFolders(snap);
+      toast = null;
+      clearTimeout(toastTimer);
+    });
+  }
+
+  function clearWatchedFolders() {
+    if (!watchedFolders.length) return;
+    const n = watchedFolders.length;
+    const snap = [...watchedFolders];
+    persistFolders([]);
+    notify(
+      `Erased scan history (${n} folder${n === 1 ? "" : "s"})`,
+      () => {
+        persistFolders(snap);
+        toast = null;
+        clearTimeout(toastTimer);
+      },
+    );
+  }
+
   async function removeUids(
     uids: Set<number>,
     scope: "queue" | "library" = "queue",
@@ -1519,6 +1719,7 @@
       library: [...library],
       currentId,
     };
+    const foldersSnap = [...watchedFolders];
     const first = (scope === "library" ? library : queue).find((t) =>
       uids.has(t.uid),
     );
@@ -1533,7 +1734,10 @@
       queue = queue.filter((t) => !uids.has(t.uid));
       originalQueue = originalQueue.filter((t) => !uids.has(t.uid));
     }
-    if (scope === "library") library = library.filter((t) => !uids.has(t.uid));
+    if (scope === "library") {
+      library = library.filter((t) => !uids.has(t.uid));
+      pruneUnusedWatchedFolders(library);
+    }
 
     const rest = new Set([...selection].filter((id) => !uids.has(id)));
     if (scope === "queue") {
@@ -1573,6 +1777,7 @@
         queue = snap.queue;
         originalQueue = snap.original;
         library = snap.library;
+        if (scope === "library") persistFolders(foldersSnap);
         if (currentId === null && snap.currentId !== null) {
           currentId = snap.currentId;
         }
@@ -1709,7 +1914,7 @@
       filters: [
         {
           name: "Audio",
-          extensions: ["mp3", "flac", "wav", "ogg", "m4a", "aac", "opus"],
+          extensions: [...AUDIO_EXTS],
         },
       ],
     });
@@ -2131,6 +2336,8 @@
         onaddFiles={addFiles}
         onaddFolder={addFolder}
         onrescanFolders={rescanFolders}
+        onremoveWatchedFolder={removeWatchedFolder}
+        onclearWatchedFolders={clearWatchedFolders}
         ondownloadFromYt={downloadFromYt}
         oncancelDownload={cancelDownload}
         onclearLibrary={clearCurrentSection}
@@ -2144,6 +2351,7 @@
         ontargetItems={targetItems}
         ontargets={targets}
         onremoveRow={(uids) => removeFromSection(uids)}
+        onreorderPlaylist={reorderPlaylist}
       />
     {:else}
       <NowPlayingView
@@ -2256,6 +2464,7 @@
       y={ctx.y}
       scope={ctx.scope}
       {picked}
+      {currentId}
       allFavorited={picked.length > 0 &&
         picked.every((t) => favorites.has(t.path))}
       {playlists}
@@ -2263,6 +2472,7 @@
       {activePlaylistId}
       onclose={() => (ctx = null)}
       onplaySelection={playSelection}
+      onplayAfterCurrent={playAfterCurrent}
       onaddToQueue={addToQueue}
       onplayItem={playItem}
       onedit={openEditor}
@@ -2318,8 +2528,7 @@
     display: grid;
     grid-template-columns: 1fr;
     grid-template-rows: 1fr;
-    overflow: clip;
-    overflow-clip-margin: 48px;
+    overflow: visible;
   }
   .screen-stack > :global(*) {
     grid-area: 1 / 1;

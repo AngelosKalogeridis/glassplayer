@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
-  import { clickOutside, lazyCover } from "#lib/actions.ts";
+  import { autofocus, clickOutside, lazyCover } from "#lib/actions.ts";
   import GlassScrollbar from "./GlassScrollbar.svelte";
   import {
     coverKey,
@@ -55,6 +55,8 @@
     onaddFiles,
     onaddFolder,
     onrescanFolders,
+    onremoveWatchedFolder,
+    onclearWatchedFolders,
     ondownloadFromYt,
     oncancelDownload,
     onclearLibrary,
@@ -68,6 +70,7 @@
     ontargetItems,
     ontargets,
     onremoveRow,
+    onreorderPlaylist,
   }: {
     library: Item[];
     filteredLibrary: Item[];
@@ -105,11 +108,13 @@
     onaddFiles: () => void;
     onaddFolder: () => void;
     onrescanFolders: () => void;
+    onremoveWatchedFolder: (folder: string) => void;
+    onclearWatchedFolders: () => void;
     ondownloadFromYt: () => void;
     oncancelDownload: () => void;
     onclearLibrary: () => void;
     ontoggleFavorite: (items: Item[]) => void;
-    oncreatePlaylist: (name: string) => void;
+    oncreatePlaylist: (name: string) => boolean | void;
     ondeletePlaylist: (id: string) => void;
     onlistKey: (e: KeyboardEvent) => void;
     onrowClick: (e: MouseEvent, t: Item) => void;
@@ -118,20 +123,32 @@
     ontargetItems: (t: Item) => Item[];
     ontargets: (t: Item) => Set<number>;
     onremoveRow: (uids: Set<number>) => void;
+    onreorderPlaylist: (uids: Set<number>, targetIdx: number) => void;
   } = $props();
 
   const hasThumb = (t: Meta) => coverKey(t) in thumbs;
+  const folderLabel = (f: string) =>
+    f.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || f;
 
   // Inline "New playlist" input
   let creatingPlaylist = $state(false);
   let newPlaylistName = $state("");
+  const duplicatePlaylist = $derived.by(() => {
+    const clean = newPlaylistName.trim().toLowerCase();
+    if (!clean) return false;
+    return playlists.some((p) => p.name.trim().toLowerCase() === clean);
+  });
+
+  function cancelPlaylist() {
+    creatingPlaylist = false;
+    newPlaylistName = "";
+  }
 
   function submitPlaylist() {
     const name = newPlaylistName.trim();
     if (!name) return;
-    oncreatePlaylist(name);
-    newPlaylistName = "";
-    creatingPlaylist = false;
+    if (oncreatePlaylist(name) === false) return;
+    cancelPlaylist();
   }
 
   // Albums & Artists browse cards
@@ -230,6 +247,80 @@
     return ch ? `${ch} · ${idx + 1} / ${n}` : `${idx + 1} / ${n}`;
   }
 
+  const canReorderPlaylist = $derived(
+    activeTab.startsWith("pl:") && !search.trim() && sortKey === "added",
+  );
+
+  // Pointer drag-and-drop playlist reordering (virtualizer-aware + edge auto-scroll)
+  let dragUids = $state<Set<number> | null>(null);
+  let dropIdx = $state<number | null>(null);
+
+  function startPlaylistDrag(e: PointerEvent, t: Item, idx: number) {
+    if (!canReorderPlaylist || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragUids = ontargets(t);
+    dropIdx = idx;
+
+    let lastClientY = e.clientY;
+    let rafId = 0;
+
+    const updateDrop = (clientY: number) => {
+      if (!homeListEl) return;
+      const rect = homeListEl.getBoundingClientRect();
+      // Account for 12px top padding on .home-list
+      const yInList = clientY - rect.top + homeListEl.scrollTop - 12;
+      const target = Math.max(
+        0,
+        Math.min(filteredLibrary.length, Math.round(yInList / ROW_STRIDE)),
+      );
+      dropIdx = target;
+    };
+
+    const tickScroll = () => {
+      if (!homeListEl || !dragUids) {
+        rafId = 0;
+        return;
+      }
+      const rect = homeListEl.getBoundingClientRect();
+      const edge = 44;
+      let delta = 0;
+      if (lastClientY < rect.top + edge) {
+        delta = -Math.ceil(((rect.top + edge - lastClientY) / edge) * 14);
+      } else if (lastClientY > rect.bottom - edge) {
+        delta = Math.ceil(((lastClientY - (rect.bottom - edge)) / edge) * 14);
+      }
+      if (delta !== 0) {
+        homeListEl.scrollTop += delta;
+        scrollTop = homeListEl.scrollTop;
+        updateDrop(lastClientY);
+      }
+      rafId = requestAnimationFrame(tickScroll);
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      lastClientY = ev.clientY;
+      updateDrop(ev.clientY);
+      if (!rafId) rafId = requestAnimationFrame(tickScroll);
+    };
+
+    const onUp = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (dragUids && dropIdx !== null) {
+        onreorderPlaylist(dragUids, dropIdx);
+      }
+      dragUids = null;
+      dropIdx = null;
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
   const removeActionLabel = $derived(
     activeTab === "favorites"
       ? "Remove from Favorites"
@@ -260,8 +351,8 @@
 
 <section
   class="home-screen glass"
-  in:fly={{ y: -18, duration: 320, easing: cubicOut }}
-  out:fade={{ duration: 180 }}
+  in:fly={{ y: -12, duration: 220, easing: cubicOut }}
+  out:fade={{ duration: 130 }}
 >
   <header class="home-header">
     <div class="home-title">
@@ -399,6 +490,37 @@
               >
                 Rescan watched folders ({watchedFolders.length})
               </button>
+              <div class="watch-box">
+                <div class="watch-head">
+                  <span>Scan history</span>
+                  <button
+                    type="button"
+                    class="watch-clear"
+                    disabled={loading}
+                    onclick={() => onclearWatchedFolders()}
+                    title="Erase all remembered folders from rescan history"
+                    >Erase history</button
+                  >
+                </div>
+                <ul class="watch-list no-scrollbar">
+                  {#each watchedFolders as folder (folder)}
+                    <li>
+                      <span class="watch-name" title={folder}
+                        >{folderLabel(folder)}</span
+                      >
+                      <button
+                        type="button"
+                        class="watch-rm"
+                        aria-label={`Remove ${folderLabel(folder)} from scan history`}
+                        title="Remove from scan history"
+                        disabled={loading}
+                        onclick={() => onremoveWatchedFolder(folder)}
+                        >✕</button
+                      >
+                    </li>
+                  {/each}
+                </ul>
+              </div>
             {/if}
             <div class="menu-sep"></div>
             <form
@@ -513,6 +635,7 @@
     {#if creatingPlaylist}
       <form
         class="pl-new-form"
+        use:clickOutside={cancelPlaylist}
         onsubmit={(e) => {
           e.preventDefault();
           submitPlaylist();
@@ -520,17 +643,35 @@
       >
         <input
           type="text"
+          class:dup={duplicatePlaylist}
           placeholder="Playlist name…"
+          title={duplicatePlaylist
+            ? "A playlist with this name already exists"
+            : ""}
           bind:value={newPlaylistName}
+          use:autofocus
           onkeydown={(e) => {
             if (e.key === "Escape") {
               e.stopPropagation();
-              creatingPlaylist = false;
-              newPlaylistName = "";
+              cancelPlaylist();
             }
           }}
         />
-        <button type="submit" class="pill primary">Add</button>
+        <button
+          type="submit"
+          class="pill primary"
+          disabled={!newPlaylistName.trim() || duplicatePlaylist}
+          title={duplicatePlaylist
+            ? "A playlist with this name already exists"
+            : "Create playlist"}>Add</button
+        >
+        <button
+          type="button"
+          class="pill round"
+          title="Cancel (Esc)"
+          aria-label="Cancel creating playlist"
+          onclick={cancelPlaylist}>✕</button
+        >
       </form>
     {:else}
       <button
@@ -634,7 +775,7 @@
     </div>
   {:else}
     {#if filteredLibrary.length > 0}
-      <div class="table-head">
+      <div class="table-head" class:playlist-dnd={canReorderPlaylist}>
         <button
           class="th col-num"
           onclick={() => onsortBy("added")}
@@ -706,6 +847,8 @@
       <ul
         id="library-list"
         class="home-list no-scrollbar"
+        class:playlist-dnd={canReorderPlaylist}
+        class:reordering={dragUids !== null}
         role="listbox"
         aria-multiselectable="true"
         aria-label="Library"
@@ -727,6 +870,10 @@
             class:active={t.uid === currentId}
             class:selected={selection.has(t.uid)}
             class:cursor={t.uid === cursor}
+            class:dragging-row={dragUids?.has(t.uid) ?? false}
+            class:drop-before={dropIdx === i}
+            class:drop-after={dropIdx === filteredLibrary.length &&
+              i === filteredLibrary.length - 1}
             data-uid={t.uid}
             use:lazyCover={{
               track: t,
@@ -744,12 +891,20 @@
               oncontextmenu={(e) => onopenContext(e, t, "library")}
             >
               <span class="col-num">
+                {#if canReorderPlaylist}
+                  <span
+                    class="drag-handle"
+                    title="Drag to reorder playlist"
+                    aria-hidden="true"
+                    onpointerdown={(e) => startPlaylistDrag(e, t, i)}>⋮⋮</span
+                  >
+                {/if}
                 {#if t.uid === currentId && playing}
                   <span class="eq" aria-hidden="true"
                     ><i></i><i></i><i></i></span
                   >
                 {:else}
-                  {i + 1}
+                  <span class="row-idx">{i + 1}</span>
                 {/if}
               </span>
 
@@ -983,6 +1138,9 @@
     width: 130px;
     outline: none;
   }
+  .pl-new-form input.dup {
+    border-color: rgba(255, 110, 110, 0.8);
+  }
   .crumb-row {
     display: flex;
     align-items: center;
@@ -1173,6 +1331,94 @@
     opacity: 0.4;
     cursor: default;
   }
+  .watch-box {
+    margin: 2px 4px 2px;
+    padding: 6px 8px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .watch-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+  }
+  .watch-head > span {
+    font-weight: 600;
+    opacity: 0.55;
+  }
+  .watch-clear {
+    background: none;
+    border: 0;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 11px;
+    color: rgba(255, 160, 160, 0.9);
+    cursor: pointer;
+  }
+  .watch-clear:hover:not(:disabled) {
+    background: rgba(255, 110, 110, 0.16);
+    color: #ffd0d0;
+  }
+  .watch-clear:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .watch-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 108px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .watch-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 3px 4px;
+    border-radius: 7px;
+    font-size: 12px;
+  }
+  .watch-list li:hover {
+    background: rgba(255, 255, 255, 0.07);
+  }
+  .watch-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.85;
+  }
+  .watch-rm {
+    flex: none;
+    background: none;
+    border: 0;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    opacity: 0.55;
+    cursor: pointer;
+  }
+  .watch-rm:hover:not(:disabled) {
+    opacity: 1;
+    background: rgba(255, 110, 110, 0.22);
+  }
+  .watch-rm:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
   .menu-sep {
     height: 1px;
     margin: 6px 4px;
@@ -1319,6 +1565,61 @@
   .empty-wrap {
     margin: auto;
   }
+  .table-head.playlist-dnd,
+  .home-list.playlist-dnd .home-row {
+    grid-template-columns: 52px minmax(0, 1.6fr) minmax(0, 1fr) 56px 156px;
+  }
+  .home-list.reordering {
+    cursor: grabbing;
+  }
+  .home-list li {
+    position: relative;
+  }
+  .home-list li.dragging-row {
+    opacity: 0.45;
+  }
+  .home-list li.drop-before::before {
+    content: "";
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    top: -1px;
+    height: 2px;
+    border-radius: 2px;
+    background: #fff;
+    box-shadow: 0 0 8px rgba(255, 255, 255, 0.85);
+    z-index: 2;
+    pointer-events: none;
+  }
+  .home-list li.drop-after::after {
+    content: "";
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px;
+    background: #fff;
+    box-shadow: 0 0 8px rgba(255, 255, 255, 0.85);
+    z-index: 2;
+    pointer-events: none;
+  }
+  .drag-handle {
+    font-size: 11px;
+    letter-spacing: -2px;
+    opacity: 0.28;
+    cursor: grab;
+    padding: 8px 4px;
+    margin-left: -4px;
+    user-select: none;
+    flex: none;
+  }
+  .home-row:hover .drag-handle {
+    opacity: 0.78;
+  }
+  .drag-handle:active {
+    cursor: grabbing;
+  }
   .home-row {
     display: grid;
     grid-template-columns: 36px minmax(0, 1.6fr) minmax(0, 1fr) 56px 156px;
@@ -1357,10 +1658,16 @@
     flex: none;
   }
   .col-num {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
     font-size: 12px;
-    opacity: 0.5;
     font-variant-numeric: tabular-nums;
     text-align: center;
+  }
+  .row-idx {
+    opacity: 0.5;
   }
   .col-main {
     display: flex;
@@ -1441,6 +1748,10 @@
     .table-head,
     .home-row {
       grid-template-columns: 32px minmax(0, 1fr) 52px 144px;
+    }
+    .table-head.playlist-dnd,
+    .home-list.playlist-dnd .home-row {
+      grid-template-columns: 48px minmax(0, 1fr) 52px 144px;
     }
     .col-album {
       display: none;

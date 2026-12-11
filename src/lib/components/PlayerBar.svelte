@@ -1,6 +1,18 @@
 <script lang="ts">
-  import type { TransitionConfig } from "svelte/transition";
+  import { fade, type TransitionConfig } from "svelte/transition";
   import { fmt, type Item } from "#lib/types.ts";
+
+  function fadeChrome(
+    _node: Element,
+    { duration = 110, delay = 0 }: { duration?: number; delay?: number } = {},
+  ): TransitionConfig {
+    return {
+      duration,
+      delay,
+      css: (t) =>
+        `background: rgba(255, 255, 255, ${(0.08 * t).toFixed(3)}); border-color: rgba(255, 255, 255, ${(0.14 * t).toFixed(3)}); pointer-events: none;`,
+    };
+  }
 
   type CrossfadeFn = (
     node: Element,
@@ -138,6 +150,8 @@
       {#if view === "home"}
         <button
           class="mini-now-playing"
+          in:fadeChrome={{ duration: 150, delay: 70 }}
+          out:fadeChrome={{ duration: 85 }}
           onclick={() => (view = "room")}
           title="Open Now Playing Room"
         >
@@ -152,13 +166,21 @@
               <div class="mini-ph">♪</div>
             {/if}
           </div>
-          <div class="mini-meta">
+          <div
+            class="mini-meta"
+            in:fade={{ duration: 140, delay: 70 }}
+            out:fade={{ duration: 80 }}
+          >
             <b>{current?.title ?? "Nothing playing"}</b>
             <small>{current ? current.artist : "Open room"}</small>
           </div>
         </button>
       {:else}
-        <div class="panel-toggles">
+        <div
+          class="panel-toggles"
+          in:fade={{ duration: 150, delay: 80 }}
+          out:fade={{ duration: 85 }}
+        >
           <button
             class="pill"
             onclick={() => (view = "home")}
@@ -381,9 +403,13 @@
     min-height: 50px;
   }
   .left-slot {
-    display: flex;
+    display: grid;
     align-items: center;
+    justify-items: start;
     min-width: 0;
+  }
+  .left-slot > * {
+    grid-area: 1 / 1;
   }
   .mini-now-playing {
     background: rgba(255, 255, 255, 0.08);
@@ -415,6 +441,7 @@
     flex: none;
     background: rgba(255, 255, 255, 0.12);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    will-change: transform, opacity;
   }
   .mini-art-slot img {
     width: 100%;

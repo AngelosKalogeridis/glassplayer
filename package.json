@@ -1,6 +1,6 @@
 {
   "name": "glassplayer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A fast, frosted-glass desktop music player built with Tauri v2, Rust, and Svelte 5.",
   "author": "Angelos Kalogeridis",
   "repository": "https://github.com/AngelosKalogeridis/glassplayer",

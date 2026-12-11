@@ -7,12 +7,14 @@
     y,
     scope,
     picked,
+    currentId,
     allFavorited,
     playlists,
     activeTab,
     activePlaylistId,
     onclose,
     onplaySelection,
+    onplayAfterCurrent,
     onaddToQueue,
     onplayItem,
     onedit,
@@ -24,12 +26,14 @@
     y: number;
     scope: "library" | "queue";
     picked: Item[];
+    currentId: number | null;
     allFavorited: boolean;
     playlists: Playlist[];
     activeTab: string;
     activePlaylistId: string | null;
     onclose: () => void;
     onplaySelection: () => void;
+    onplayAfterCurrent: (items: Item[]) => void;
     onaddToQueue: (items: Item[]) => void;
     onplayItem: (uid: number) => void;
     onedit: (items: Item[]) => void;
@@ -37,6 +41,10 @@
     onaddToPlaylist: (playlistId: string, items: Item[]) => void;
     onremove: (scope: "library" | "queue", items: Item[]) => void;
   } = $props();
+
+  const onlyCurrentPicked = $derived(
+    picked.length === 1 && currentId !== null && picked[0].uid === currentId,
+  );
 
   const removeLabel = $derived(
     scope === "queue"
@@ -89,6 +97,13 @@
     <button role="menuitem" onclick={() => ctxDo(() => onplaySelection())}>
       {picked.length > 1 ? "Play selected" : "Play from here"}
     </button>
+    <button
+      role="menuitem"
+      disabled={onlyCurrentPicked}
+      onclick={() => ctxDo((_, items) => onplayAfterCurrent(items))}
+    >
+      Play after current song
+    </button>
     <button role="menuitem" onclick={() => ctxDo((_, items) => onaddToQueue(items))}>
       Add to queue
     </button>
@@ -98,6 +113,13 @@
       onclick={() => ctxDo((_, items) => items[0] && onplayItem(items[0].uid))}
     >
       Play
+    </button>
+    <button
+      role="menuitem"
+      disabled={onlyCurrentPicked}
+      onclick={() => ctxDo((_, items) => onplayAfterCurrent(items))}
+    >
+      Play after current song
     </button>
   {/if}
   <button
@@ -184,8 +206,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .ctx-menu button:hover,
-  .ctx-menu button:focus-visible {
+  .ctx-menu button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .ctx-menu button:hover:not(:disabled),
+  .ctx-menu button:focus-visible:not(:disabled) {
     background: rgba(255, 255, 255, 0.12);
     outline: none;
   }

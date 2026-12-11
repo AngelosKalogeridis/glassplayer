@@ -1,6 +1,6 @@
 [package]
 name = "glassplayer"
-version = "0.1.0"
+version = "0.2.0"
 description = "A fast, frosted-glass desktop music player built with Tauri v2, Rust, and Svelte 5."
 authors = ["Angelos Kalogeridis"]
 license = "MIT"
@@ -25,8 +25,8 @@ tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
 serde = { version = "1", features = ["derive"] }
-rodio = { version = "0.20", default-features = false, features = ["symphonia-all"] }
-symphonia = { version = "0.5", default-features = false, features = ["ogg", "mkv", "isomp4"] }
+rodio = { version = "0.20", default-features = false }
+symphonia = { version = "0.5", features = ["all"] }
 opus1 = { version = "0.3", default-features = false, features = ["std", "heap"] }
 lofty = "0.21"
 base64 = "0.22"
@@ -44,6 +44,10 @@ windows = { version = "0.62", features = [
   "Storage",
   "Storage_Streams",
   "Win32_Foundation",
+  "Win32_Media_MediaFoundation",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
   "Win32_System_WinRT",
 ] }
 
