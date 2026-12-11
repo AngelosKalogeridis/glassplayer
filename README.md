@@ -53,7 +53,7 @@
 
 ### Frosted-Glass UI & Performance
 - **Native Translucency** — Windows vibrancy glass aesthetics paired with a custom `GlassScrollbar` for effortless scrubbing through long lists.
-- **Built for Large Libraries** — Parallel metadata scanning via `rayon`, virtualized track list rendering, and 96×96 JPEG disk-cached thumbnails.
+- **Built for Large Libraries** — Parallel metadata scanning via `rayon`, virtualized track list rendering, and 320×320 JPEG disk-cached thumbnails.
 - **Watched Folders** — Track local music folders and rescan on demand to pick up newly added files and updated tags.
 - **International & CJK Ready** — Full IME composition handling, UTF-8 / UTF-16 BOM `.lrc` decoding, full-width bracket normalization, and safe UTF-8 boundary handling for Japanese/Korean/Chinese metadata.
 
@@ -104,7 +104,7 @@ glassplayer/
         ├── lib.rs                     # IPC commands, parallel scanner, lyrics & yt-dlp
         ├── engine.rs                  # Gapless audio engine (opus1 + Symphonia + rodio)
         ├── smtc.rs                    # Direct Windows SMTC (WinRT) media integration
-        ├── thumbs.rs                  # Disk-cached 96x96 artwork thumbnails & validation
+        ├── thumbs.rs                  # Disk-cached 320x320 artwork thumbnails & validation
         ├── storage.rs                 # Atomic JSON persistence (library, playlists, session)
         └── main.rs                    # Desktop entry point
 ```
@@ -243,7 +243,7 @@ GlassPlayer is hardened for safe everyday use on untrusted local media and URLs:
 GlassPlayer keeps all user data out of the project directory in your OS standard application folders:
 
 - **App Data** (`%APPDATA%\com.angel.glassplayer\` on Windows): `library.json`, `folders.json`, `collections.json`, `session.json`
-- **Cache** (`%LOCALAPPDATA%\com.angel.glassplayer\thumbs\` on Windows): resized 96×96 JPEG artwork thumbnails
+- **Cache** (`%LOCALAPPDATA%\com.angel.glassplayer\thumbs\` on Windows): resized 320×320 JPEG artwork thumbnails
 
 ---
 

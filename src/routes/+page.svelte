@@ -75,6 +75,7 @@
   let lyricsBusy = $state(false);
   let embedLyricsPref = $state<boolean>(saved.embedLyrics ?? false);
   let closeToTray = $state<boolean>(saved.closeToTray ?? true);
+  let animatedEq = $state<boolean>(saved.animatedEq ?? true);
   let lyricDelays = $state<Record<string, number>>(saved.lyricDelays ?? {});
   let lyricsSource = $state<"embedded" | "file" | null>(null);
 
@@ -174,6 +175,11 @@
   const cover = $derived(
     current ? (heroCover ?? thumbs[coverKey(current)] ?? null) : null,
   );
+  // Backdrop is blurred 70px anyway — prefer the 96x96 thumb to save GPU texture RAM
+  const bgCover = $derived(
+    current ? (thumbs[coverKey(current)] ?? heroCover ?? null) : null,
+  );
+  let docHidden = $state(false);
   const shown = $derived(dragging ? dragPos : elapsed);
   const progress = $derived(
     current && current.duration > 0
@@ -265,6 +271,7 @@
       repeat,
       ytFormat,
       closeToTray,
+      animatedEq,
       embedLyrics: embedLyricsPref,
       lyricDelays,
       sortKey,
@@ -718,8 +725,15 @@
 
   $effect(() => {
     if (!playing) return;
+    const needsFastLyrics =
+      !docHidden &&
+      view === "room" &&
+      showRight &&
+      rightTab === "lrc" &&
+      synced;
+    const ms = docHidden ? 1000 : needsFastLyrics ? 200 : 450;
     pollState();
-    const id = setInterval(pollState, 120);
+    const id = setInterval(pollState, ms);
     return () => clearInterval(id);
   });
 
@@ -766,6 +780,16 @@
   onMount(() => {
     let disposed = false;
     const unlisteners: (() => void)[] = [];
+
+    docHidden = document.visibilityState === "hidden";
+    const onVisibility = () => {
+      docHidden = document.visibilityState === "hidden";
+      if (!docHidden && playing) pollState();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    unlisteners.push(() =>
+      document.removeEventListener("visibilitychange", onVisibility),
+    );
 
     const trackListen = (p: Promise<() => void>) => {
       p.then((u) => {
@@ -2290,10 +2314,10 @@
   }}
 />
 
-<main>
+<main class:app-hidden={docHidden}>
   <div
     class="bg"
-    style:background-image={cover ? `url("${cover}")` : "none"}
+    style:background-image={bgCover ? `url("${bgCover}")` : "none"}
   ></div>
   <div class="tint"></div>
 
@@ -2311,6 +2335,7 @@
         bind:ytFormat
         bind:embedLyricsPref
         bind:closeToTray
+        bind:animatedEq
         bind:addMenuOpen
         bind:activeTab
         bind:browseGroup
@@ -2512,7 +2537,8 @@
     background-size: cover;
     background-position: center;
     filter: blur(70px) saturate(1.6);
-    transform: scale(1.1);
+    transform: translateZ(0) scale(1.1);
+    contain: strict;
     transition: background-image 0.6s;
     z-index: -2;
   }

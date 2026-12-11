@@ -30,6 +30,7 @@
     ytFormat = $bindable(),
     embedLyricsPref = $bindable(),
     closeToTray = $bindable(),
+    animatedEq = $bindable(),
     addMenuOpen = $bindable(),
     activeTab = $bindable(),
     browseGroup = $bindable(),
@@ -83,6 +84,7 @@
     ytFormat: "opus" | "mp3";
     embedLyricsPref: boolean;
     closeToTray: boolean;
+    animatedEq: boolean;
     addMenuOpen: boolean;
     activeTab: string;
     browseGroup: string | null;
@@ -567,6 +569,10 @@
               <input type="checkbox" bind:checked={closeToTray} />
               <span>Keep playing in system tray when closed</span>
             </label>
+            <label class="check menu-opt">
+              <input type="checkbox" bind:checked={animatedEq} />
+              <span>Animate playing equalizer bars</span>
+            </label>
             <p class="menu-hint">
               Or drop files and folders anywhere in the window.
             </p>
@@ -900,8 +906,10 @@
                   >
                 {/if}
                 {#if t.uid === currentId && playing}
-                  <span class="eq" aria-hidden="true"
-                    ><i></i><i></i><i></i></span
+                  <span
+                    class="eq"
+                    class:animated={animatedEq}
+                    aria-hidden="true"><i></i><i></i><i></i></span
                   >
                 {:else}
                   <span class="row-idx">{i + 1}</span>
@@ -1729,20 +1737,38 @@
     align-items: flex-end;
     gap: 2px;
     height: 12px;
+    contain: layout style paint;
   }
   .eq i {
     width: 3px;
-    height: 100%;
+    height: 55%;
     background: #fff;
     border-radius: 2px;
+  }
+  .eq i:nth-child(2) {
+    height: 100%;
+  }
+  .eq i:nth-child(3) {
+    height: 72%;
+  }
+  .eq.animated i {
+    height: 100%;
     transform-origin: bottom;
     animation: eq 0.9s ease-in-out infinite;
   }
-  .eq i:nth-child(2) {
+  .eq.animated i:nth-child(2) {
     animation-delay: 0.15s;
   }
-  .eq i:nth-child(3) {
+  .eq.animated i:nth-child(3) {
     animation-delay: 0.3s;
+  }
+  :global(main.app-hidden) .eq.animated i {
+    animation-play-state: paused;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .eq.animated i {
+      animation: none;
+    }
   }
   @media (max-width: 999px) {
     .table-head,
@@ -1755,11 +1781,6 @@
     }
     .col-album {
       display: none;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .eq i {
-      animation: none;
     }
   }
 </style>

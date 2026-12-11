@@ -1,4 +1,4 @@
-//! Fast disk-cached 96x96 JPEG thumbnails and validated cover art embedding.
+//! Fast disk-cached 320x320 JPEG thumbnails and validated cover art embedding.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use lofty::picture::{MimeType, Picture, PictureType};
@@ -11,7 +11,8 @@ use std::{
 };
 
 pub const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
-const THUMB_SIZE: u32 = 96;
+const THUMB_SIZE: u32 = 320;
+const THUMB_CACHE_VER: u8 = 2;
 const IMAGE_EXTS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "gif"];
 
 pub fn safe_mime(mime: Option<&MimeType>) -> Option<(&'static str, &'static str)> {
@@ -36,17 +37,19 @@ fn cache_key(path: &str) -> Option<String> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let mut h = DefaultHasher::new();
+    THUMB_CACHE_VER.hash(&mut h);
+    THUMB_SIZE.hash(&mut h);
     path.hash(&mut h);
     m.len().hash(&mut h);
     mtime.hash(&mut h);
-    Some(format!("{:016x}", h.finish()))
+    Some(format!("v{THUMB_CACHE_VER}_{:016x}", h.finish()))
 }
 
 fn thumb_path(cache_dir: &Path, key: &str) -> PathBuf {
     cache_dir.join(format!("{key}.jpg"))
 }
 
-/// Returns a 96x96 JPEG data URI for `path`, serving from `cache_dir` when warm.
+/// Returns a crisp 320x320 JPEG data URI for `path`, serving from `cache_dir` when warm.
 pub fn get_or_build_thumb<F>(cache_dir: &Path, path: &str, read_pic: F) -> Option<String>
 where
     F: FnOnce() -> Option<Vec<u8>>,
@@ -65,13 +68,14 @@ where
     }
 
     let img = image::load_from_memory(&raw).ok()?;
+    // Resize directly to fill without an intermediate thumbnail() pass so non-square covers
+    // (e.g. 16:9 artwork) stay sharp instead of downscaling and upscaling back up.
     let small = img
-        .thumbnail(THUMB_SIZE, THUMB_SIZE)
-        .resize_to_fill(THUMB_SIZE, THUMB_SIZE, FilterType::Triangle)
+        .resize_to_fill(THUMB_SIZE, THUMB_SIZE, FilterType::CatmullRom)
         .to_rgb8();
 
-    let mut out = Vec::with_capacity(4096);
-    let mut enc = JpegEncoder::new_with_quality(&mut out, 82);
+    let mut out = Vec::with_capacity(16 * 1024);
+    let mut enc = JpegEncoder::new_with_quality(&mut out, 88);
     enc.encode_image(&small).ok()?;
 
     let _ = std::fs::create_dir_all(cache_dir);

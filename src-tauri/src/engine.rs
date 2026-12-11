@@ -51,9 +51,9 @@ const CHANNELS: u16 = 2;
 const OPUS_SAMPLE_RATE: u32 = 48_000;
 const OPUS_MAX_FRAME_SIZE: usize = 5760;
 
-/// Files up to 64 MiB are buffered in memory so Windows never locks the file while
-/// editing tags during playback. Larger files stream from disk to avoid high RAM use.
-const IN_MEMORY_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// Files up to 16 MiB are buffered in memory so Windows never locks typical tracks while
+/// editing tags during playback. Larger lossless files stream from disk to keep RAM low.
+const IN_MEMORY_MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_AUDIO_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_CONSECUTIVE_DECODE_ERRORS: usize = 32;
 

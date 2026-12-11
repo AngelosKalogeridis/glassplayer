@@ -117,9 +117,18 @@
       onkeydown={onseekKey}
     >
       <div class="rail">
-        <div class="fill" style:width="{progress}%"></div>
+        <div
+          class="fill"
+          style:transform="scaleX({Math.max(0, Math.min(1, progress / 100))})"
+        ></div>
       </div>
-      <div class="thumb" style:left="{progress}%"></div>
+      <div
+        class="thumb-track"
+        style:transform="translateX({progress}%)"
+        aria-hidden="true"
+      >
+        <div class="thumb"></div>
+      </div>
       {#if current && (dragging || hoverPos !== null)}
         {@const tp = dragging ? dragPos : (hoverPos ?? 0)}
         {@const pct = current.duration > 0 ? (tp / current.duration) * 100 : 0}
@@ -538,13 +547,21 @@
     height: 8px;
   }
   .fill {
+    width: 100%;
     height: 100%;
     background: #fff;
     border-radius: 99px;
+    transform-origin: left center;
+  }
+  .thumb-track {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
   }
   .thumb {
     position: absolute;
     top: 50%;
+    left: 0;
     width: 14px;
     height: 14px;
     margin: -7px 0 0 -7px;
