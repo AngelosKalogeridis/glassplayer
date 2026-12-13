@@ -2,7 +2,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use lofty::{
     config::{ParseOptions, ParsingMode, WriteOptions},
     file::TaggedFile,
-    picture::{Picture, PictureType},
+    id3::v2::{Id3v2Tag, Id3v2TagFlags},
+    picture::Picture,
     prelude::*,
     probe::Probe,
     tag::{ItemKey, Tag, TagType},
@@ -154,56 +155,229 @@ fn sanitize_id3v1(tagged: &mut TaggedFile) {
     }
 }
 
-/// Saves tags safely by writing to a sibling copy first and atomically swapping it into place.
+/// Workaround for a lofty 0.21 bug where `AttachedPictureFrame::as_bytes` with `use_id3v23(true)`
+/// switches encoding to UTF-16 (`0x01`) but writes only a single `0x00` byte when `description`
+/// is `None`, corrupting the `APIC` frame for ID3v2.3 parsers (lofty, ffmpeg, Windows Explorer).
+fn sanitize_id3v2_pictures(tagged: &mut TaggedFile) {
+    let Some(tag) = tagged.tag_mut(TagType::Id3v2) else {
+        return;
+    };
+    let count = tag.picture_count() as usize;
+    for i in 0..count {
+        if let Some(pic) = tag.pictures().get(i).cloned()
+            && pic.description().is_none()
+        {
+            let mut fixed = pic;
+            fixed.set_description(Some(String::new()));
+            tag.set_picture(i, fixed);
+        }
+    }
+}
+
+/// Saves tags safely by writing to a sibling temp copy, verifying that the edited file still
+/// parses and decodes cleanly, and atomically swapping it over the original.
 fn safe_save_tagged(tagged: &mut TaggedFile, path: &Path) -> Result<(), String> {
     sanitize_id3v1(tagged);
+    sanitize_id3v2_pictures(tagged);
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("audio");
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "track".into());
-    let tmp = path.with_file_name(format!(
-        ".{stem}.glassplayer_tmp.{}.{seq}.{ext}",
-        std::process::id()
-    ));
+    let tmp = path.with_file_name(format!(".gp_tmp_{}_{seq}.{ext}", std::process::id()));
 
     std::fs::copy(path, &tmp).map_err(|e| e.to_string())?;
-    if let Err(e) = tagged.save_to_path(&tmp, write_opts()) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.to_string());
+    // Save each tag explicitly: for Id3v2, convert through Id3v2Tag::from(tag) so lofty 0.21
+    // properly emits Timestamp("TDRC") -> TYER under ID3v2.3 and never writes an illegal v2.4 footer.
+    for tag in tagged.tags() {
+        let save_res = if tag.tag_type() == TagType::Id3v2 {
+            let mut v2: Id3v2Tag = tag.clone().into();
+            v2.set_flags(Id3v2TagFlags {
+                footer: false,
+                ..*v2.flags()
+            });
+            v2.save_to_path(&tmp, write_opts())
+        } else {
+            tag.save_to_path(&tmp, write_opts())
+        };
+        if let Err(e) = save_res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
     }
-    if std::fs::rename(&tmp, path).is_err() {
+
+    // Verify the newly-written temp copy before touching the user's original file.
+    let tmp_str = tmp.to_string_lossy().to_string();
+    if let Err(e) = read_tagged(&tmp_str).and_then(|_| engine::verify_playable(&tmp_str)) {
         let _ = std::fs::remove_file(&tmp);
-        tagged
-            .save_to_path(path, write_opts())
-            .map_err(|e| e.to_string())?;
+        return Err(format!(
+            "Refused to save because tag verification failed ({e}); original file left untouched"
+        ));
     }
-    Ok(())
+
+    // Atomically replace original, retrying briefly if Explorer/Defender holds a transient lock.
+    let mut last_err = String::new();
+    for attempt in 0..5 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt < 4 {
+                    thread::sleep(Duration::from_millis(60));
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+    Err(format!(
+        "Couldn't replace file (it may be open in another app: {last_err}); original file left untouched"
+    ))
+}
+
+/// Repairs ID3v2.3 `APIC` frames corrupted by lofty 0.21's 1-byte UTF-16 null bug:
+/// `[01] <mime>\0 <pic_type> [00] <JPEG|PNG|WebP|GIF magic>`.
+/// Changing the encoding byte from `0x01` (UTF-16) to `0x00` (Latin-1) preserves the exact
+/// frame length and losslessly restores both the tag and the embedded cover image.
+fn find_broken_id3v23_apic_offsets(tag_bytes: &[u8]) -> Vec<usize> {
+    if tag_bytes.len() < 10 || &tag_bytes[0..5] != b"ID3\x03\x00" {
+        return Vec::new();
+    }
+    let flags = tag_bytes[5];
+    // Synchsafe 28-bit ID3v2 tag body size
+    if tag_bytes[6..10].iter().any(|&b| b >= 0x80) {
+        return Vec::new();
+    }
+    let tag_size = ((tag_bytes[6] as usize) << 21)
+        | ((tag_bytes[7] as usize) << 14)
+        | ((tag_bytes[8] as usize) << 7)
+        | (tag_bytes[9] as usize);
+    let end = (10 + tag_size).min(tag_bytes.len());
+    let mut pos = 10usize;
+    // Skip ID3v2.3 extended header if present (bit 6)
+    if (flags & 0x40) != 0 {
+        if pos + 4 > end {
+            return Vec::new();
+        }
+        let ext_len = u32::from_be_bytes([
+            tag_bytes[pos],
+            tag_bytes[pos + 1],
+            tag_bytes[pos + 2],
+            tag_bytes[pos + 3],
+        ]) as usize;
+        pos = pos.saturating_add(4 + ext_len);
+    }
+
+    let mut offsets = Vec::new();
+    while pos + 10 <= end {
+        let id = &tag_bytes[pos..pos + 4];
+        if id == [0, 0, 0, 0] {
+            break;
+        }
+        if !id.iter().all(|&b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
+            break;
+        }
+        let frame_size = u32::from_be_bytes([
+            tag_bytes[pos + 4],
+            tag_bytes[pos + 5],
+            tag_bytes[pos + 6],
+            tag_bytes[pos + 7],
+        ]) as usize;
+        let body_start = pos + 10;
+        let body_end = body_start.saturating_add(frame_size);
+        if frame_size == 0 || body_end > end {
+            break;
+        }
+        if id == b"APIC" && frame_size >= 8 && tag_bytes[body_start] == 0x01 {
+            // Find NUL terminator of ASCII MIME string
+            let body = &tag_bytes[body_start..body_end];
+            if let Some(mime_end) = body[1..].iter().position(|&b| b == 0) {
+                let pic_type_idx = 1 + mime_end + 1;
+                let desc_idx = pic_type_idx + 1;
+                let img_idx = desc_idx + 1;
+                if img_idx + 4 <= body.len() && body[desc_idx] == 0x00 {
+                    let magic = &body[img_idx..img_idx + 4];
+                    let is_image = magic.starts_with(&[0xFF, 0xD8, 0xFF])
+                        || magic == b"\x89PNG"
+                        || magic == b"RIFF"
+                        || magic == b"GIF8";
+                    if is_image {
+                        offsets.push(body_start);
+                    }
+                }
+            }
+        }
+        pos = body_end;
+    }
+    offsets
+}
+
+fn repair_broken_id3v23_apic(path: &Path) -> bool {
+    use std::io::{Seek, SeekFrom, Write};
+    let Ok(mut f) = std::fs::OpenOptions::new().read(true).write(true).open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 10];
+    if f.read_exact(&mut head).is_err() || &head[0..5] != b"ID3\x03\x00" {
+        return false;
+    }
+    if head[6..10].iter().any(|&b| b >= 0x80) {
+        return false;
+    }
+    let tag_size = ((head[6] as usize) << 21)
+        | ((head[7] as usize) << 14)
+        | ((head[8] as usize) << 7)
+        | (head[9] as usize);
+    // Cap header buffer to 16 MiB so corrupted sizes never over-allocate
+    if tag_size == 0 || tag_size > 16 * 1024 * 1024 {
+        return false;
+    }
+    let mut buf = vec![0u8; 10 + tag_size];
+    buf[..10].copy_from_slice(&head);
+    if f.read_exact(&mut buf[10..]).is_err() {
+        return false;
+    }
+    let offsets = find_broken_id3v23_apic_offsets(&buf);
+    if offsets.is_empty() {
+        return false;
+    }
+    for off in offsets {
+        if f.seek(SeekFrom::Start(off as u64)).is_err() || f.write_all(&[0x00]).is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 fn read_tagged(path: &str) -> Result<TaggedFile, String> {
     let valid = validate_audio_path(path)?;
     let opts = ParseOptions::new().parsing_mode(ParsingMode::Relaxed);
-    match Probe::open(&valid)
+    if let Ok(t) = Probe::open(&valid)
         .map_err(|e| e.to_string())?
         .options(opts)
         .read()
     {
-        Ok(t) => Ok(t),
-        Err(_) => Probe::open(&valid)
-            .map_err(|e| e.to_string())?
-            .options(
-                ParseOptions::new()
-                    .parsing_mode(ParsingMode::Relaxed)
-                    .read_properties(false),
-            )
-            .read()
-            .map_err(|e| e.to_string()),
+        return Ok(t);
     }
+
+    // Auto-heal MP3 files with broken ID3v2.3 APIC UTF-16 null terminators from older versions.
+    if repair_broken_id3v23_apic(&valid)
+        && let Ok(t) = Probe::open(&valid)
+            .map_err(|e| e.to_string())?
+            .options(opts)
+            .read()
+    {
+        return Ok(t);
+    }
+
+    Probe::open(&valid)
+        .map_err(|e| e.to_string())?
+        .options(
+            ParseOptions::new()
+                .parsing_mode(ParsingMode::Relaxed)
+                .read_properties(false),
+        )
+        .read()
+        .map_err(|e| e.to_string())
 }
 
 fn parse_year_any(s: &str) -> Option<u32> {
@@ -275,9 +449,15 @@ fn write_year_universal(tag: &mut Tag, year: Option<u32>) {
     tag.remove_key(&ItemKey::Year);
     tag.remove_key(&ItemKey::OriginalReleaseDate);
     if let Some(y) = year {
-        tag.set_year(y);
-        if tag.tag_type() != TagType::Id3v2 && extract_year_from_tag(tag).is_none() {
-            tag.insert_text(ItemKey::Year, y.to_string());
+        if tag.tag_type() == TagType::Id3v2 {
+            // In lofty 0.21, ItemKey::RecordingDate converts into Frame::Timestamp("TDRC"),
+            // which ID3v2.3 serialization properly emits as a valid TYER frame.
+            tag.insert_text(ItemKey::RecordingDate, y.to_string());
+        } else {
+            tag.set_year(y);
+            if extract_year_from_tag(tag).is_none() {
+                tag.insert_text(ItemKey::Year, y.to_string());
+            }
         }
     }
 }
@@ -720,7 +900,11 @@ fn apply_edit_to_tag(
                 tag.remove_picture(0);
             }
         } else if let Some(pic) = new_picture {
-            tag.remove_picture_type(PictureType::CoverFront);
+            // Clear existing pictures (including PictureType::Other from ffmpeg/yt-dlp) so
+            // the newly chosen cover cleanly replaces them instead of leaving duplicates.
+            while !tag.pictures().is_empty() {
+                tag.remove_picture(0);
+            }
             tag.push_picture(pic.clone());
         }
     }
@@ -2481,5 +2665,71 @@ mod tests {
             match_penalty(&remix, "夜に駆ける", "YOASOBI")
                 < match_penalty(&wrong, "夜に駆ける", "YOASOBI")
         );
+    }
+
+    #[test]
+    fn find_broken_id3v23_apic_detects_utf16_single_null_jpeg() {
+        let mut apic_body = vec![0x01]; // broken UTF-16 encoding
+        apic_body.extend_from_slice(b"image/jpeg\0");
+        apic_body.push(0x03); // CoverFront
+        apic_body.push(0x00); // single-byte null (lofty 0.21 bug)
+        apic_body.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+
+        let frame_len = apic_body.len() as u32;
+        let total_body = 10 + apic_body.len();
+        let mut tag = Vec::new();
+        tag.extend_from_slice(b"ID3\x03\x00\x00");
+        tag.extend_from_slice(&[
+            ((total_body >> 21) & 0x7F) as u8,
+            ((total_body >> 14) & 0x7F) as u8,
+            ((total_body >> 7) & 0x7F) as u8,
+            (total_body & 0x7F) as u8,
+        ]);
+        tag.extend_from_slice(b"APIC");
+        tag.extend_from_slice(&frame_len.to_be_bytes());
+        tag.extend_from_slice(&[0x00, 0x00]);
+        tag.extend_from_slice(&apic_body);
+
+        assert_eq!(find_broken_id3v23_apic_offsets(&tag), vec![20]);
+        tag[20] = 0x00; // patched to Latin-1
+        assert!(find_broken_id3v23_apic_offsets(&tag).is_empty());
+    }
+
+    #[test]
+    fn mp3_metadata_edit_roundtrip_if_provided() {
+        let Ok(dir) = std::env::var("GLASSPLAYER_TEST_MP3_DIR") else {
+            return;
+        };
+        let cover_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/128x128.png");
+        let pic = load_picture_from_file(&cover_path.to_string_lossy()).expect("load pic");
+        for entry in std::fs::read_dir(&dir).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("mp3") {
+                continue;
+            }
+            let p = path.to_string_lossy().to_string();
+            let edit = MetaEdit {
+                title: Some("Edited タイトル & Ελληνικά".into()),
+                artist: Some("Test Artist".into()),
+                album: Some("Test Album".into()),
+                genre: Some("Electronic".into()),
+                year: Some("2026".into()),
+                track: Some("3".into()),
+                cover_path: Some(cover_path.to_string_lossy().to_string()),
+                remove_cover: None,
+            };
+            apply_edit(&p, &edit, Some(&pic))
+                .unwrap_or_else(|e| panic!("apply_edit failed on {p}: {e}"));
+            let m = meta_for(&p).unwrap_or_else(|e| panic!("meta_for failed on {p}: {e}"));
+            assert_eq!(m.title, "Edited タイトル & Ελληνικά", "title mismatch on {p}");
+            assert_eq!(m.artist, "Test Artist", "artist mismatch on {p}");
+            assert_eq!(m.album, "Test Album", "album mismatch on {p}");
+            assert_eq!(m.year, Some(2026), "year mismatch on {p}");
+            assert_eq!(m.track, Some(3), "track mismatch on {p}");
+            assert!(m.duration > 1.5, "duration broken on {p}: {}", m.duration);
+
+            engine::verify_playable(&p)
+                .unwrap_or_else(|e| panic!("verify_playable failed after edit on {p}: {e}"));
+        }
     }
 }

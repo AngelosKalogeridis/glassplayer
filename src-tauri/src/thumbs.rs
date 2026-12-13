@@ -135,7 +135,7 @@ pub fn load_picture_from_file(path: &str) -> Result<Picture, String> {
     Ok(Picture::new_unchecked(
         PictureType::CoverFront,
         Some(mime),
-        None,
+        Some(String::new()),
         data,
     ))
 }

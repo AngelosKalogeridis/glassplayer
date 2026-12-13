@@ -1022,7 +1022,18 @@ pub fn probe_audio_props(path: &str) -> Option<(f64, Option<u32>, Option<u32>)> 
     None
 }
 
-/// Reads and decodes a song (in memory up to 64 MiB so files aren't locked on Windows,
+/// Verifies that an audio file opens cleanly and decodes real PCM samples.
+/// Used before swapping a newly-tagged temp file over the user's original audio file.
+pub fn verify_playable(path: &str) -> Result<(), String> {
+    let mut loaded = load_track(path, 48_000)?;
+    let n = loaded.source.by_ref().take(1024).count();
+    if n == 0 {
+        return Err("Edited file decoded zero audio samples".into());
+    }
+    Ok(())
+}
+
+/// Reads and decodes a song (in memory up to 16 MiB so files aren't locked on Windows,
 /// streamed from disk for very large files) and converts it to the fixed output format.
 pub fn load_track(path: &str, rate: u32) -> Result<Loaded, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
